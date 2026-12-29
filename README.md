@@ -25,7 +25,7 @@ Agent Remote is the middle ground: low-risk calls flow through, risky ones buzz 
 | **Explain** | Translates the raw JSON call into a plain-English title and summary, blast radius, reversibility and red flags. The call is passed to the model inside delimited `<untrusted_call>` tags as data; instructions found inside it are treated as a red flag, not followed. |
 | **Score** | Rates risk low / medium / high / critical, and raises it when the call doesn't match the agent's stated goal (flags goal mismatches typical of prompt injection). |
 | **Suggest** | Proposes a safer version of the same call. |
-| **Fix** | You type "only the .tmp files" and it rewrites the call's arguments. A deterministic check (`llm.widens`) then rejects any rewrite that adds an argument or adds items to a list (paths, recipients), and the history shows before → after. |
+| **Fix** | You type "only the .tmp files" and it rewrites the call's arguments. A deterministic check (`llm.widens`) permits only removing argument keys or list items; it preserves container types and every remaining scalar value. The history shows before → after. |
 | **House rules** | You write rules in plain language ("Never let it touch .env files"); the LLM compiles them into a JSON matcher (tool names + regex + min risk + allow/ask/block) that plain Python evaluates on every call. |
 
 Low-risk calls are auto-allowed. Everything else waits for you (or a house rule). If the LLM is unreachable,
