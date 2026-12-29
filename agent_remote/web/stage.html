@@ -19,7 +19,7 @@ const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[
 async function tick(){const s=await (await fetch('/api/state')).json();
  for(const c of [...s.calls].reverse()){const k=c.id+c.status; if(shown[k])continue; shown[k]=1;
   let line='';
-  if(c.status==='analyzing') line=`<span>→ ${c.tool} ${esc(JSON.stringify(c.args).slice(0,70))}</span>\n`;
+  if(c.status==='analyzing') line=`<span>→ ${esc(c.tool)} ${esc(JSON.stringify(c.args).slice(0,70))}</span>\n`;
   else if(c.status==='pending') line=`<span class="cr">  ⏸ waiting for the human… (${c.analysis.risk})</span>\n`;
   else if(c.status==='allowed' && c.original_args) line=`<span class="fx">  ✎ human fixed it → ${esc(JSON.stringify(c.args))}</span>\n<span class="ok">  ✓ done</span>\n`;
   else if(c.status==='allowed') line=`<span class="ok">  ✓ allowed (${c.decided_by})</span>\n`;

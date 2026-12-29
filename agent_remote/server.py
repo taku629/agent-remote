@@ -191,6 +191,9 @@ async def decide(cid: str, body: DecisionIn, req: Request):
             raise HTTPException(422, str(e)) from e
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"could not rewrite: {e}") from e
+        # The call may have been decided while the rewrite was running.
+        if rec["status"] != "pending":
+            raise HTTPException(409, f"already {rec['status']}")
         rec.update(original_args=rec["args"], args=out["args"], status="allowed", decided_by="human (fixed)",
                    reason=out.get("note") or body.note, fix=body.note)
     else:
