@@ -114,7 +114,15 @@ async def submit_call(body: CallIn, req: Request):
         await S.broadcast("call", rec)
         return rec
 
-    rec["analysis"] = await asyncio.to_thread(llm.explain, call, body.goal, LANG)
+    analysis = await asyncio.to_thread(llm.explain, call, body.goal, LANG)
+    # Kill All may have denied this record while the LLM ran in a worker thread.
+    if rec["status"] != "analyzing":
+        return rec
+    if S.killed:
+        rec.update(status="denied", reason="Kill switch", decided_by="kill switch")
+        await S.broadcast("call", rec)
+        return rec
+    rec["analysis"] = analysis
     risk = rec["analysis"]["risk"]
     rule = _decide_by_rules(call, risk)
     if rule and rule["action"] == "block":
@@ -183,6 +191,9 @@ async def decide(cid: str, body: DecisionIn, req: Request):
             raise HTTPException(422, str(e)) from e
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"could not rewrite: {e}") from e
+        # The call may have been decided while the rewrite was running.
+        if rec["status"] != "pending":
+            raise HTTPException(409, f"already {rec['status']}")
         rec.update(original_args=rec["args"], args=out["args"], status="allowed", decided_by="human (fixed)",
                    reason=out.get("note") or body.note, fix=body.note)
     else:

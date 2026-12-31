@@ -182,9 +182,10 @@ def amend(call: dict[str, Any], instruction: str) -> dict[str, Any]:
 
 
 def widens(orig: Any, new: Any, path: str = "args") -> str:
-    """Deterministic scope check on a Fix: no new keys, and list items (paths,
-    recipients) may only be removed, never added. Returns '' when the rewrite is safe."""
-    if isinstance(orig, dict) and isinstance(new, dict):
+    """Allow only removed dict keys/list items; preserve all types and values."""
+    if isinstance(orig, dict):
+        if not isinstance(new, dict):
+            return f"{path} changed type"
         for k, v in new.items():
             if k not in orig:
                 return f"new argument {path}.{k}"
@@ -192,12 +193,31 @@ def widens(orig: Any, new: Any, path: str = "args") -> str:
             if p:
                 return p
         return ""
-    if isinstance(orig, list) and isinstance(new, list):
-        have = [json.dumps(x, sort_keys=True) for x in orig]
-        for x in new:
-            if json.dumps(x, sort_keys=True) not in have:
-                return f"added {x!r} to {path}"
+    if isinstance(orig, list):
+        if not isinstance(new, list):
+            return f"{path} changed type"
+        matched: dict[int, int] = {}
+
+        def match(new_index: int, seen: set[int]) -> bool:
+            for orig_index, item in enumerate(orig):
+                if orig_index in seen or widens(item, new[new_index], f"{path}[{orig_index}]"):
+                    continue
+                seen.add(orig_index)
+                if orig_index not in matched or match(matched[orig_index], seen):
+                    matched[orig_index] = new_index
+                    return True
+            return False
+
+        for new_index, item in enumerate(new):
+            if not match(new_index, set()):
+                return f"added {item!r} to {path}"
         return ""
-    if isinstance(new, list) and not isinstance(orig, list):
-        return f"{path} became a list"
+    if type(orig) is not type(new):
+        if isinstance(orig, str):
+            return f"changed string at {path}"
+        return f"{path} changed type"
+    if orig != new and isinstance(orig, str):
+        return f"changed string at {path}"
+    if orig != new:
+        return f"changed value at {path}"
     return ""
