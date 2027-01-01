@@ -14,12 +14,13 @@ from __future__ import annotations
 import functools
 import inspect
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import httpx
 
 
 def _is_local(url: str) -> bool:
-    return "127.0.0.1" in url or "localhost" in url
+    return (urlsplit(url).hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
 
 
 class Denied(Exception):

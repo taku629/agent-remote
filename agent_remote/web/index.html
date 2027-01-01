@@ -63,17 +63,25 @@ input,textarea{flex:1;background:#0c0e12;border:1px solid var(--line);color:var(
 </main>
 <script>
 const T = new URLSearchParams(location.search).get('token') || localStorage.getItem('ar_token') || '';
-if (T) localStorage.setItem('ar_token', T);
+if (T) {
+  localStorage.setItem('ar_token', T);
+  const u = new URL(location.href);
+  if (u.searchParams.has('token')) {
+    u.searchParams.delete('token');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+  }
+}
 const H = {'Content-Type':'application/json', ...(T ? {'x-remote-token':T} : {})};
 const q = s => document.querySelector(s);
 let calls = {}, rules = [], killed = false;
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RISKS = new Set(['low', 'medium', 'high', 'critical']);
 const ago = t => { const s = Math.round(Date.now()/1000 - t); return s < 60 ? s+'s ago' : Math.round(s/60)+'m ago'; };
 
 function card(c){
-  const a = c.analysis || {}; const r = a.risk || 'medium';
+  const a = c.analysis || {}; const r = RISKS.has(a.risk) ? a.risk : 'medium';
   const pending = c.status === 'pending';
-  let h = `<div class="card ${c.status==='analyzing'?'':r} ${pending?'':'done'}" id="c${c.id}">
+  let h = `<div class="card ${c.status==='analyzing'?'':r} ${pending?'':'done'}" id="c${esc(c.id)}">
    <div class="top">${c.status==='analyzing'?'<span class="spin"></span> reading the call…':`<span class="risk ${r}">${r}</span>`}
    <span>${esc(c.agent)} · <code>${esc(c.tool)}</code> · ${ago(c.created)}</span></div>`;
   if (a.title) {

@@ -7,6 +7,7 @@ calls over Server-Sent Events and answers Allow / Deny / Fix / Kill.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -52,8 +53,8 @@ S = State()
 def _auth(req: Request) -> None:
     if not TOKEN:
         return
-    got = req.headers.get("x-remote-token") or req.query_params.get("token")
-    if got != TOKEN:
+    got = req.headers.get("x-remote-token") or req.query_params.get("token") or ""
+    if not hmac.compare_digest(got, TOKEN):
         raise HTTPException(401, "bad token")
 
 
@@ -148,8 +149,9 @@ async def _wait(cid: str):
         await asyncio.wait_for(ev.wait(), TIMEOUT_S)
     except asyncio.TimeoutError:
         rec = S.calls[cid]
-        rec.update(status="denied", reason="No answer in time", decided_by="timeout")
-        await S.broadcast("call", rec)
+        if rec["status"] == "pending":
+            rec.update(status="denied", reason="No answer in time", decided_by="timeout")
+            await S.broadcast("call", rec)
     return S.calls[cid]
 
 
@@ -214,11 +216,12 @@ async def kill(body: KillIn, req: Request):
     _auth(req)
     S.killed = body.on
     if body.on:
-        for rec in S.calls.values():
-            if rec["status"] in ("pending", "analyzing"):
-                rec.update(status="denied", reason="Kill switch", decided_by="kill switch")
-                S.waiters.setdefault(rec["id"], asyncio.Event()).set()
-                await S.broadcast("call", rec)
+        denied = [rec for rec in list(S.calls.values()) if rec["status"] in ("pending", "analyzing")]
+        for rec in denied:
+            rec.update(status="denied", reason="Kill switch", decided_by="kill switch")
+            S.waiters.setdefault(rec["id"], asyncio.Event()).set()
+        for rec in denied:
+            await S.broadcast("call", rec)
     await S.broadcast("kill", {"on": S.killed})
     return {"on": S.killed}
 
@@ -269,9 +272,17 @@ async def run_demo(req: Request):
     import sys
     _demo_running["on"] = True
     root = Path(__file__).resolve().parents[1]
-    env = {**os.environ, "DEMO_STEP_DELAY": "1.5"}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "WINDIR")
+        or k.startswith("PYTHON")
+    }
+    env["DEMO_STEP_DELAY"] = "1.5"
+    if TOKEN:
+        env["REMOTE_TOKEN"] = TOKEN
     proc = subprocess.Popen([sys.executable, str(root / "demo" / "demo_agent.py"), "--scripted",
-                             "--remote", f"http://127.0.0.1:{PORT}", "--token", TOKEN], env=env)
+                             "--remote", f"http://127.0.0.1:{PORT}"], env=env)
 
     async def reap():
         await asyncio.to_thread(proc.wait)

@@ -15,8 +15,13 @@ import json
 import subprocess
 import sys
 import threading
+from urllib.parse import urlsplit
 
 import httpx
+
+
+def _is_local(url: str) -> bool:
+    return (urlsplit(url).hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
 
 
 def main() -> None:
@@ -33,11 +38,18 @@ def main() -> None:
 
     up = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     out_lock = threading.Lock()
+    in_lock = threading.Lock()
 
     def to_client(obj: dict) -> None:
         with out_lock:
             sys.stdout.write(json.dumps(obj) + "\n")
             sys.stdout.flush()
+
+    def to_upstream(line: str) -> None:
+        assert up.stdin
+        with in_lock:
+            up.stdin.write(line if line.endswith("\n") else line + "\n")
+            up.stdin.flush()
 
     def pump_up() -> None:
         assert up.stdout
@@ -47,27 +59,41 @@ def main() -> None:
                 sys.stdout.flush()
 
     headers = {"x-remote-token": a.token} if a.token else {}
-    http = httpx.Client(timeout=None, headers=headers, trust_env="127.0.0.1" not in a.remote and "localhost" not in a.remote)
+    http = httpx.Client(timeout=None, headers=headers, trust_env=not _is_local(a.remote))
 
     def guard(msg: dict) -> None:
         p = msg.get("params", {})
+        if not isinstance(p, dict):
+            p = {}
         try:
-            rec = http.post(f"{a.remote}/api/calls", json={
-                "agent": a.agent, "goal": a.goal, "tool": p.get("name", "?"), "args": p.get("arguments", {})}).json()
+            resp = http.post(f"{a.remote}/api/calls", json={
+                "agent": a.agent, "goal": a.goal, "tool": p.get("name", "?"), "args": p.get("arguments", {})})
+            resp.raise_for_status()
+            rec = resp.json()
+            if not isinstance(rec, dict):
+                raise ValueError("invalid approval response")
         except Exception as e:  # noqa: BLE001  fail closed
             rec = {"status": "denied", "reason": f"Agent Remote unreachable: {e}"}
         if rec.get("status") == "allowed":
             p["arguments"] = rec.get("args", p.get("arguments", {}))
             msg["params"] = p
-            assert up.stdin
-            up.stdin.write(json.dumps(msg) + "\n")
-            up.stdin.flush()
+            to_upstream(json.dumps(msg))
         else:
             text = f"The human denied this action via Agent Remote. Reason: {rec.get('reason', 'denied')}."
             if rec.get("feedback"):
                 text += f" Their guidance: {rec['feedback']}"
             to_client({"jsonrpc": "2.0", "id": msg.get("id"),
                        "result": {"isError": True, "content": [{"type": "text", "text": text}]}})
+
+    def dispatch(item: object, raw_line: str | None = None) -> None:
+        if not isinstance(item, dict):
+            return
+        if item.get("method") == "tools/call":
+            t = threading.Thread(target=guard, args=(item,), daemon=True)
+            t.start()
+            guards.append(t)
+        else:
+            to_upstream(raw_line if raw_line is not None else json.dumps(item))
 
     pump = threading.Thread(target=pump_up, daemon=True)
     pump.start()
@@ -77,14 +103,11 @@ def main() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if msg.get("method") == "tools/call":
-            t = threading.Thread(target=guard, args=(msg,), daemon=True)
-            t.start()
-            guards.append(t)
+        if isinstance(msg, list):
+            for item in msg:
+                dispatch(item)
         else:
-            assert up.stdin
-            up.stdin.write(line if line.endswith("\n") else line + "\n")
-            up.stdin.flush()
+            dispatch(msg, raw_line=line)
 
     # client closed stdin: let pending approvals finish, then shut the upstream down cleanly
     for t in guards:

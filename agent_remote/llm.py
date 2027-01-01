@@ -83,9 +83,14 @@ Answer in LANGUAGE."""
 def explain(call: dict[str, Any], goal: str, lang: str = "English") -> dict[str, Any]:
     if not DISABLED:
         try:
+            payload = (
+                json.dumps({"agent_goal": goal, "tool_call": call}, ensure_ascii=False)
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+            )
             out = _chat(
                 EXPLAIN_SYSTEM.replace("LANGUAGE", lang),
-                "<untrusted_call>\n" + json.dumps({"agent_goal": goal, "tool_call": call}, ensure_ascii=False) + "\n</untrusted_call>",
+                "<untrusted_call>\n" + payload + "\n</untrusted_call>",
             )
             if out.get("risk") not in RISK_LEVELS:
                 out["risk"] = "high"
@@ -149,11 +154,18 @@ def compile_rule(text: str, tools: list[str]) -> dict[str, Any]:
     if not DISABLED:
         try:
             out = _chat(RULE_SYSTEM.replace("TOOLS", ", ".join(tools) or "unknown"), text, 400)
-            out.setdefault("tools", [])
-            out.setdefault("arg_patterns", [])
-            if out.get("action") not in ("allow", "ask", "block"):
-                out["action"] = "ask"
-            return out
+            if not isinstance(out, dict):
+                raise ValueError("rule output must be a JSON object")
+            raw_tools = out.get("tools")
+            raw_patterns = out.get("arg_patterns")
+            min_risk = out.get("min_risk")
+            return {
+                "action": out.get("action") if out.get("action") in ("allow", "ask", "block") else "ask",
+                "tools": [t for t in raw_tools if isinstance(t, str)] if isinstance(raw_tools, list) else [],
+                "arg_patterns": [p for p in raw_patterns if isinstance(p, str)] if isinstance(raw_patterns, list) else [],
+                "min_risk": min_risk if min_risk in RISK_LEVELS else None,
+                "explanation": out.get("explanation") if isinstance(out.get("explanation"), str) else text,
+            }
         except Exception:  # noqa: BLE001
             pass
     low = text.lower()
